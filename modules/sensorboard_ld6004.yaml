@@ -1,0 +1,333 @@
+# esphome:
+#   on_boot:
+#     priority: -100
+#     then:
+#       - script.execute: update_status_led
+i2c:
+  sda: ${pin_bh1750_sda}
+  scl: ${pin_bh1750_scl}
+  scan: true
+
+# LD6004: fest 115200 Baud, 8N1
+uart:
+  id: uart_ld6004
+  tx_pin: ${pin_ld2450_tx}
+  rx_pin: ${pin_ld2450_rx}
+  baud_rate: 115200
+  data_bits: 8
+  parity: NONE
+  stop_bits: 1
+
+ld6004:
+  id: ld6004_radar
+  uart_id: uart_ld6004
+
+binary_sensor:
+  - platform: gpio
+    id: pir
+    name: PIR
+    device_class: motion
+    pin:
+      number: ${pin_pir}
+      mode:
+        input: true
+    filters:
+      - delayed_on: 500ms
+    on_state:
+      then:
+        - script.execute: update_status_led
+  - platform: template
+    name: "Occupancy"
+    id: occupancy
+    device_class: occupancy
+    lambda: |-
+      return id(mmwave_presence).state || id(pir).state;
+    filters:
+      - delayed_off: 1s
+    on_state:
+      then:
+        - script.execute: update_status_led
+  - platform: ld6004
+    ld6004_id: ld6004_radar
+    target:
+      name: Presence
+      id: mmwave_presence
+      on_state:
+        then:
+          - script.execute: update_status_led
+    # LD6004 kennt kein moving/still – dafür Präsenz pro Ziel und pro Zone
+    target_1:
+      name: Target-1 Presence
+    target_2:
+      name: Target-2 Presence
+    target_3:
+      name: Target-3 Presence
+    detection_area_0:
+      name: Zone-1 Presence
+    detection_area_1:
+      name: Zone-2 Presence
+    detection_area_2:
+      name: Zone-3 Presence
+    detection_area_3:
+      name: Zone-4 Presence
+  - platform: template
+    id: is_dark
+    name: Dunkel
+    lambda: |-
+      return id(light_level).state < id(light_threshold).state;
+    on_state:
+      then:
+        - script.execute: update_status_led
+  - platform: template
+    id: dark_and_occupied
+    name: Dunkel & Belegt
+    device_class: occupancy
+    lambda: |-
+      return (id(is_dark).state && id(occupancy).state);
+
+number:
+  - platform: template
+    id: status_led_brightness
+    name: LED Helligkeit
+    min_value: 0
+    max_value: 100
+    step: 1
+    initial_value: 30
+    optimistic: true
+    on_value:
+      then:
+        - script.execute: update_status_led
+  - platform: template
+    id: light_threshold
+    name: Helligkeitsschwelle
+    min_value: 1
+    max_value: 200
+    step: 1
+    initial_value: 30
+    optimistic: true
+    on_value:
+      then:
+        - script.execute: update_status_led
+  - platform: ld6004
+    ld6004_id: ld6004_radar
+    hold_delay:
+      name: "Timeout"
+    z_min:
+      name: Z Min
+    z_max:
+      name: Z Max
+    low_power_sleep_time:
+      name: Low Power Sleep Time
+    dwell_lifetime:
+      name: Dwell Lifetime
+    output_interval:
+      name: Output Interval
+    # Zonen-Editor: Zone in "Area" wählen, Werte setzen, "Apply Area" drücken
+    area_config:
+      x_min:
+        name: Area X Min
+      x_max:
+        name: Area X Max
+      y_min:
+        name: Area Y Min
+      y_max:
+        name: Area Y Max
+      z_min:
+        name: Area Z Min
+      z_max:
+        name: Area Z Max
+
+switch:
+  - platform: template
+    name: Presence Light
+    id: presence_light
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+    on_turn_on:
+      - script.execute: update_status_led
+
+    on_turn_off:
+      - script.execute: update_status_led
+  - platform: ld6004
+    ld6004_id: ld6004_radar
+    target_display:
+      name: "Target Display"
+    point_cloud:
+      name: "Point Cloud"
+
+select:
+  - platform: ld6004
+    ld6004_id: ld6004_radar
+    sensitivity:
+      name: "Sensitivity"
+    trigger_speed:
+      name: "Trigger Speed"
+    installation_mode:
+      name: "Installation Mode"
+    work_mode:
+      name: "Work Mode"
+    area_id:
+      name: "Area"
+
+button:
+  - platform: ld6004
+    ld6004_id: ld6004_radar
+    apply_area:
+      name: "Apply Area"
+      entity_category: "config"
+    get_areas:
+      name: "Get Areas"
+      entity_category: "config"
+    auto_interference:
+      name: "Auto Interference"
+      entity_category: "config"
+    clear_interference:
+      name: "Clear Interference"
+      entity_category: "config"
+    reset_detection_area:
+      name: "Reset Detection Area"
+      entity_category: "config"
+    clear_dwell:
+      name: "Clear Dwell"
+      entity_category: "config"
+
+text_sensor:
+  - platform: ld6004
+    ld6004_id: ld6004_radar
+    ota_version:
+      name: "LD6004 Firmware"
+    work_mode:
+      name: "LD6004 Work Mode"
+
+sensor:
+  - platform: bh1750
+    id: light_level
+    name: Helligkeit
+    address: 0x23
+    update_interval: 1s
+    filters:
+      - multiply: 100
+      - sliding_window_moving_average:
+          window_size: 10
+          send_every: 10
+          send_first_at: 1
+      - or:
+          - throttle: 60s
+          - delta: 5
+    on_value:
+      then:
+        - script.execute: update_status_led
+  - platform: ld6004
+    ld6004_id: ld6004_radar
+    target_count:
+      name: Presence Target Count
+    point_count:
+      name: Point Count
+    target_1:
+      x:
+        name: Target-1 X
+      y:
+        name: Target-1 Y
+      z:
+        name: Target-1 Z
+      doppler_index:
+        name: Target-1 Doppler
+      cluster_id:
+        name: Target-1 Cluster ID
+    target_2:
+      x:
+        name: Target-2 X
+      y:
+        name: Target-2 Y
+      z:
+        name: Target-2 Z
+      doppler_index:
+        name: Target-2 Doppler
+      cluster_id:
+        name: Target-2 Cluster ID
+    target_3:
+      x:
+        name: Target-3 X
+      y:
+        name: Target-3 Y
+      z:
+        name: Target-3 Z
+      doppler_index:
+        name: Target-3 Doppler
+      cluster_id:
+        name: Target-3 Cluster ID
+
+light:
+  - platform: esp32_rmt_led_strip
+    rgb_order: GRB
+    pin: ${pin_ws2812}
+    num_leds: 1
+    chipset: ws2812
+    id: sys_status
+    name: Status LED
+    internal: true
+
+script:
+  - id: update_status_led
+    mode: restart
+    then:
+      - if:
+          condition:
+            or:
+              - switch.is_off: presence_light
+              - lambda: 'return id(status_led_brightness).state <= 0;'
+          then:
+            - light.turn_off: sys_status
+          else:
+            - if:
+                condition:
+                  and:
+                    - binary_sensor.is_on: pir
+                    - binary_sensor.is_on: mmwave_presence
+                then:
+                  - light.turn_on:
+                      id: sys_status
+                      brightness: !lambda |-
+                        return id(status_led_brightness).state / 100.0;
+                      red: 100%
+                      green: 0%
+                      blue: 0%
+                else:
+                  - if:
+                      condition:
+                        binary_sensor.is_on: mmwave_presence
+                      then:
+                        - light.turn_on:
+                            id: sys_status
+                            brightness: !lambda |-
+                              return id(status_led_brightness).state / 100.0;
+                            red: 0%
+                            green: 100%
+                            blue: 0%
+                      else:
+                        - if:
+                            condition:
+                              binary_sensor.is_on: pir
+                            then:
+                              - light.turn_on:
+                                  id: sys_status
+                                  brightness: !lambda |-
+                                    return id(status_led_brightness).state / 100.0;
+                                  red: 100%
+                                  green: 100%
+                                  blue: 0%
+                            else:
+                              - if:
+                                  condition:
+                                    binary_sensor.is_on: dark_and_occupied
+                                  then:
+                                    - light.turn_on:
+                                        id: sys_status
+                                        brightness: !lambda |-
+                                          return id(status_led_brightness).state / 100.0;
+                                        red: 0%
+                                        green: 0%
+                                        blue: 100%
+                                  else:
+                                    - light.turn_off: sys_status
